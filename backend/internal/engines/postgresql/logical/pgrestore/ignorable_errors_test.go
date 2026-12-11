@@ -171,6 +171,15 @@ pg_restore: warning: errors ignored on restore: 2
 
 		assert.False(t, hasOnlyVerificationIgnorableErrors(postgisCascadeStderr))
 	})
+	t.Run("returns false when a missing relation name contains extension", func(t *testing.T) {
+		t.Parallel()
+
+		stderr := `pg_restore: error: could not execute query: ERROR:  relation "public.extension_events" does not exist
+Command was: COPY public.extension_events (id) FROM stdin;
+pg_restore: warning: errors ignored on restore: 1`
+
+		assert.False(t, hasOnlyVerificationIgnorableErrors(stderr))
+	})
 	t.Run("returns false when there is no ignored error count", func(t *testing.T) {
 		t.Parallel()
 

@@ -7,9 +7,12 @@ import (
 	"strings"
 )
 
-const ignoredErrorsMarker = "errors ignored on restore:"
+const (
+	ignoredErrorsMarker = "errors ignored on restore:"
+	queryErrorPrefix    = "pg_restore: error: could not execute query: error:"
+)
 
-var extensionNamePattern = regexp.MustCompile(`extension "([^"]+)"`)
+var extensionNamePattern = regexp.MustCompile(`(?i)^extension "(.+)" (?:is not available|does not exist)$`)
 
 type IgnorableErrorRule int
 
@@ -45,19 +48,18 @@ func GetUnavailableExtensions(stderr string) []string {
 	var extensionNames []string
 
 	for _, line := range queryErrorLines(stderr) {
-		if !isMissingExtensionLine(line) {
+		extensionMatch := extensionNamePattern.FindStringSubmatch(line)
+		if extensionMatch == nil {
 			continue
 		}
 
-		for _, extensionMatch := range extensionNamePattern.FindAllStringSubmatch(line, -1) {
-			extensionName := extensionMatch[1]
-			if _, isDup := seenExtensions[extensionName]; isDup {
-				continue
-			}
-
-			seenExtensions[extensionName] = struct{}{}
-			extensionNames = append(extensionNames, extensionName)
+		extensionName := extensionMatch[1]
+		if _, isDup := seenExtensions[extensionName]; isDup {
+			continue
 		}
+
+		seenExtensions[extensionName] = struct{}{}
+		extensionNames = append(extensionNames, extensionName)
 	}
 
 	slices.Sort(extensionNames)
@@ -88,8 +90,8 @@ func queryErrorLines(stderr string) []string {
 	var errorLines []string
 
 	for line := range strings.SplitSeq(stderr, "\n") {
-		if strings.Contains(strings.ToLower(line), "could not execute query: error:") {
-			errorLines = append(errorLines, line)
+		if len(line) >= len(queryErrorPrefix) && strings.EqualFold(line[:len(queryErrorPrefix)], queryErrorPrefix) {
+			errorLines = append(errorLines, strings.TrimSpace(line[len(queryErrorPrefix):]))
 		}
 	}
 
@@ -118,12 +120,6 @@ func isPreexistingPublicSchemaLine(line string) bool {
 // The "extension" guard keeps unrelated cascades (`type "..." does not exist`) out, leaving the
 // failed CREATE EXTENSION and its cascading COMMENT ON EXTENSION.
 func isMissingExtensionLine(line string) bool {
-	lowered := strings.ToLower(line)
-	if !strings.Contains(lowered, "extension") {
-		return false
-	}
-
-	return strings.Contains(lowered, "is not available") ||
-		strings.Contains(lowered, "could not open extension control file") ||
-		strings.Contains(lowered, "does not exist")
+	return extensionNamePattern.MatchString(line) ||
+		strings.HasPrefix(strings.ToLower(line), "could not open extension control file ")
 }
